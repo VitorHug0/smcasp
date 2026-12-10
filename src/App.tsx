@@ -18,6 +18,7 @@ import { Tarefas } from './modules/Tarefas';
 import { Processos } from './modules/Processos';
 import { Concluidos } from './modules/Concluidos';
 import { Compras } from './modules/Compras';
+import { Fornecedores } from './modules/Fornecedores';
 import { Contratos } from './modules/Contratos';
 import { Emendas } from './modules/Emendas';
 import { Usuarios } from './modules/Usuarios';
@@ -384,6 +385,7 @@ export default function App() {
                 {telaAtual.chave === 'compras' && (
                   <Compras key={versao} setores={setores} contratos={contratos} />
                 )}
+                {telaAtual.chave === 'fornecedores' && <Fornecedores key={versao} />}
                 {telaAtual.chave === 'contratos' && (
                   <Contratos
                     key={versao}

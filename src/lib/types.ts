@@ -440,3 +440,89 @@ export interface ResumoChecklistProcesso {
   concluidos: number;
   modalidade: string;
 }
+
+// -----------------------------------------------------------------------------
+// BANCO DE FORNECEDORES (Pesquisa de Preços)
+// -----------------------------------------------------------------------------
+
+export const CATEGORIAS_FORNECEDOR_SUGERIDAS = [
+  'Monitoramento',
+  'Informática / TI',
+  'Drones',
+  'Armamento e Munição',
+  'Uniformes e EPI',
+  'Veículos e Manutenção',
+  'Material de Escritório',
+  'Mobiliário',
+  'Manutenção Predial',
+  'Telecomunicações',
+  'Serviços Gráficos',
+  'Outros',
+] as const;
+
+export interface Fornecedor {
+  id: number;
+  razao_social: string;
+  nome_fantasia: string | null;
+  cnpj: string | null;
+  cnpj_digitos: string | null;
+  email_principal: string | null;
+  emails_extras: string | null;
+  telefone: string | null;
+  contato_nome: string | null;
+  categorias: string | null;
+  palavras_chave: string | null;
+  cidade_uf: string | null;
+  observacoes: string | null;
+  ativo: 0 | 1;
+  criado_em: string;
+  atualizado_em: string;
+  /** Cruzamento automático com as tabelas `compras` e `contratos`. */
+  total_empenhos: number;
+  total_contratos: number;
+  contratos_vigentes: number;
+  ultima_compra: string | null;
+}
+
+export interface FornecedorHistorico {
+  chave: string;
+  nome: string;
+  cnpj: string | null;
+  cnpj_digitos: string | null;
+  origem: 'compras' | 'contratos' | 'ambos';
+  total_empenhos: number;
+  total_contratos: number;
+  contratos_vigentes: number;
+  ultima_data: string | null;
+  itens_exemplo: string[];
+  id_fornecedor_cadastrado: number | null;
+}
+
+export interface RespostaFornecedores {
+  fornecedores: Fornecedor[];
+  categorias: string[];
+  historico: FornecedorHistorico[];
+}
+
+export interface DadosFornecedor {
+  razao_social: string;
+  nome_fantasia?: string | null;
+  cnpj?: string | null;
+  email_principal?: string | null;
+  emails_extras?: string | null;
+  telefone?: string | null;
+  contato_nome?: string | null;
+  categorias?: string | null;
+  palavras_chave?: string | null;
+  cidade_uf?: string | null;
+  observacoes?: string | null;
+  ativo?: boolean | number;
+}
+
+export interface ResultadoImportacaoFornecedores {
+  inseridos: number;
+  atualizados: number;
+  ignorados: number;
+  total: number;
+  avisos: string[];
+}

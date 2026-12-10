@@ -1,4 +1,5 @@
 import {
+  Building2,
   CheckCircle2,
   ClipboardList,
   FileText,
@@ -20,6 +21,7 @@ export type Tela =
   | 'processos'
   | 'concluidos'
   | 'compras'
+  | 'fornecedores'
   | 'contratos'
   | 'emendas'
   | 'usuarios';
@@ -74,6 +76,13 @@ export const ITENS_MENU: ItemMenu[] = [
     explicacao: 'O que foi comprado e quem recebeu',
     Icone: ShoppingCart,
     rota: '/compras',
+  },
+  {
+    chave: 'fornecedores',
+    titulo: 'Fornecedores',
+    explicacao: 'Pesquisa de preços, e-mails e contatos por item',
+    Icone: Building2,
+    rota: '/fornecedores',
   },
   {
     chave: 'contratos',

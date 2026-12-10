@@ -26,6 +26,10 @@ import type {
   DadosAtualizarTarefa,
   ProcessoChecklistItem,
   ResumoChecklistProcesso,
+  Fornecedor,
+  DadosFornecedor,
+  RespostaFornecedores,
+  ResultadoImportacaoFornecedores,
 } from './types';
 
 export class ErroDaApi extends Error {
@@ -289,5 +293,28 @@ export const api = {
     excluir: (id: number) => pedir<{ ok: true }>(`/tarefas/${id}`, { method: 'DELETE' }),
     limparConcluidas: (id_lista?: number) =>
       pedir<{ ok: true }>('/tarefas/limpar-concluidas', { method: 'POST', ...corpo({ id_lista }) }),
+  },
+
+  fornecedores: {
+    listar: (filtros?: { busca?: string; categoria?: string; incluir_inativos?: boolean }) => {
+      const params = new URLSearchParams();
+      if (filtros?.busca) params.set('busca', filtros.busca);
+      if (filtros?.categoria) params.set('categoria', filtros.categoria);
+      if (filtros?.incluir_inativos) params.set('incluir_inativos', '1');
+      const qs = params.toString();
+      return pedir<RespostaFornecedores>(`/fornecedores${qs ? `?${qs}` : ''}`);
+    },
+    criar: (d: DadosFornecedor) =>
+      pedir<Fornecedor>('/fornecedores', { method: 'POST', ...corpo(d) }),
+    alterar: (id: number, d: DadosFornecedor) =>
+      pedir<Fornecedor>(`/fornecedores/${id}`, { method: 'PUT', ...corpo(d) }),
+    ajustar: (id: number, d: Partial<DadosFornecedor>) =>
+      pedir<Fornecedor>(`/fornecedores/${id}`, { method: 'PATCH', ...corpo(d) }),
+    excluir: (id: number) => pedir<{ ok: true }>(`/fornecedores/${id}`, { method: 'DELETE' }),
+    importar: (itens: DadosFornecedor[], sobrescrever = false) =>
+      pedir<ResultadoImportacaoFornecedores>('/fornecedores/importar', {
+        method: 'POST',
+        ...corpo({ itens, sobrescrever }),
+      }),
   },
 };

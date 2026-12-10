@@ -31,6 +31,7 @@ import { tratarAdminUsuarios } from './admin';
 import { concluirProcessoComCompra, tratarCompras } from './compras';
 import { garantirChecklistInicial, tratarProcessoChecklist } from './processosChecklist';
 import { tratarTarefas } from './tarefas';
+import { tratarFornecedores } from './fornecedores';
 import type { Contrato, DashboardData } from '../src/lib/types';
 
 /** Métodos que mexem nos dados. GET e HEAD são leitura e passam para todo mundo. */
@@ -101,6 +102,10 @@ export async function tratarApi(request: Request, env: Env): Promise<Response> {
 
     if (partes[0] === 'compras') {
       return await tratarCompras(request, env, partes.slice(1), usuario.role === 'SUPER_ADMIN');
+    }
+
+    if (partes[0] === 'fornecedores') {
+      return await tratarFornecedores(request, env, partes.slice(1));
     }
 
     if (partes[0] === 'processos' && partes.length === 3 && partes[2] === 'concluir-compra') {

@@ -37,6 +37,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, ErroDaApi } from '../lib/api';
+import { anoPadrao, anosDisponiveis } from '../lib/anos';
 import { calcularPagamentos } from '../lib/pagamentos';
 import { useDados } from '../hooks/useDados';
 import { usePodeEditar } from '../lib/permissoes';
@@ -57,9 +58,6 @@ import type {
   Setor,
   StatusContrato,
 } from '../lib/types';
-
-/** Ano do controle de pagamentos. A planilha é sempre de um ano por vez. */
-const ANO_PAGAMENTOS = new Date().getFullYear();
 
 /**
  * Cor de cada decisão de renovação. Verde/âmbar/vermelho ficam reservados para
@@ -116,8 +114,11 @@ export function Contratos({
   buscaInicial?: string;
 }) {
   const podeEditar = usePodeEditar();
-  const { dados, carregando, erro, recarregar } = useDados<Contrato[]>(() =>
-    api.contratos.listar(),
+  const anos = useMemo(() => anosDisponiveis(), []);
+  const [ano, setAno] = useState(() => anoPadrao());
+  const { dados, carregando, erro, recarregar } = useDados<Contrato[]>(
+    () => api.contratos.listar('', ano),
+    [ano],
   );
   const [visao, setVisao] = useState<Visao>('vigencia');
   const [modoExibicao, setModoExibicao] = useState<ModoExibicao>('lista');
@@ -262,15 +263,33 @@ export function Contratos({
             icone={<Coins className="size-4" />}
             aoClicar={() => setVisao('pagamentos')}
           >
-            Controle de Pagamentos {ANO_PAGAMENTOS}
+            Controle de Pagamentos {ano}
           </AbaVisao>
         </div>
 
-        {visao === 'vigencia' && podeEditar && (
-          <Botao aparencia="primario" icone={<Plus className="size-4" />} onClick={abrirNovo}>
-            Novo contrato
-          </Botao>
-        )}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-600 shadow-xs">
+            <span>Ano:</span>
+            <select
+              value={ano}
+              onChange={(e) => setAno(Number(e.target.value))}
+              aria-label="Ano das previsões e pagamentos"
+              className="cursor-pointer rounded-md border border-slate-300 bg-white px-2.5 py-1 text-sm font-semibold text-slate-900 focus:border-marca-500 focus:outline-none focus:ring-4 focus:ring-marca-100"
+            >
+              {anos.map((a) => (
+                <option key={a} value={a}>
+                  {a}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {visao === 'vigencia' && podeEditar && (
+            <Botao aparencia="primario" icone={<Plus className="size-4" />} onClick={abrirNovo}>
+              Novo contrato
+            </Botao>
+          )}
+        </div>
       </div>
 
       {visao === 'vigencia' && (
@@ -278,6 +297,7 @@ export function Contratos({
           {/* Cartões de Indicadores e Filtros Rápidos */}
           <ResumoVigenciaCards
             contratos={lista}
+            ano={ano}
             filtroRapido={filtroPrazo}
             aoSelecionarFiltro={(filtro) => setFiltroPrazo(filtro)}
           />
@@ -404,6 +424,7 @@ export function Contratos({
             <TabelaContratos
               contratos={filtrada}
               setores={setores}
+              ano={ano}
               ordem={ordem}
               aoOrdenar={alternarOrdem}
               expandidos={expandidos}
@@ -419,6 +440,7 @@ export function Contratos({
                 <CartaoContrato
                   key={c.id}
                   contrato={c}
+                  ano={ano}
                   aoSalvarPrevisao={recarregar}
                   aoEditar={() => abrirEdicao(c)}
                   aoExcluir={() => excluir(c)}
@@ -432,6 +454,7 @@ export function Contratos({
       {visao === 'pagamentos' && (
         <PlanilhaPagamentos
           contratos={filtrada}
+          ano={ano}
           aoMudarContrato={(atualizado) => {
             recarregar();
             return atualizado;
@@ -488,10 +511,12 @@ function AbaVisao({
 /** Quatro cartões modernos no topo que resumem a situação e servem de filtros rápidos. */
 function ResumoVigenciaCards({
   contratos,
+  ano,
   filtroRapido,
   aoSelecionarFiltro,
 }: {
   contratos: Contrato[];
+  ano: number;
   filtroRapido: string | null;
   aoSelecionarFiltro: (filtro: string | null) => void;
 }) {
@@ -520,7 +545,7 @@ function ResumoVigenciaCards({
           </p>
           <p className="mt-1 text-2xl font-bold tracking-tight text-slate-900">{total}</p>
           <p className="mt-0.5 text-xs text-slate-500">
-            {totalPrevisto > 0 ? `Previsto: ${moeda(totalPrevisto)}` : 'Cadastrados no sistema'}
+            {totalPrevisto > 0 ? `Previsto (${ano}): ${moeda(totalPrevisto)}` : 'Cadastrados no sistema'}
           </p>
         </div>
         <div className="rounded-lg bg-marca-50 p-2.5 text-marca-600 ring-1 ring-marca-200/60">
@@ -614,6 +639,7 @@ function ResumoVigenciaCards({
 function TabelaContratos({
   contratos,
   setores,
+  ano,
   ordem,
   aoOrdenar,
   expandidos,
@@ -625,6 +651,7 @@ function TabelaContratos({
 }: {
   contratos: Contrato[];
   setores: Setor[];
+  ano: number;
   ordem: { coluna: ColunaOrdenacao; desc: boolean };
   aoOrdenar: (coluna: ColunaOrdenacao) => void;
   expandidos: Set<number>;
@@ -716,7 +743,7 @@ function TabelaContratos({
                   onClick={() => aoOrdenar('previsto_ano')}
                   className="ml-auto inline-flex items-center gap-1.5 uppercase hover:text-slate-900"
                 >
-                  Previsto {ANO_PAGAMENTOS}
+                  Previsto {ano}
                   <IconeOrdenacao ativa={ordem.coluna === 'previsto_ano'} desc={ordem.desc} />
                 </button>
               </th>
@@ -751,6 +778,7 @@ function TabelaContratos({
                 <LinhaItemContrato
                   key={c.id}
                   contrato={c}
+                  ano={ano}
                   expandido={expandido}
                   dias={dias}
                   encerrado={encerrado}
@@ -793,6 +821,7 @@ function TabelaContratos({
 
 function LinhaItemContrato({
   contrato,
+  ano,
   expandido,
   dias,
   encerrado,
@@ -805,6 +834,7 @@ function LinhaItemContrato({
   aoExcluir,
 }: {
   contrato: Contrato;
+  ano: number;
   expandido: boolean;
   dias: number | null;
   encerrado: boolean;
@@ -1066,10 +1096,10 @@ function LinhaItemContrato({
 
                 {/* 3. Controle Financeiro */}
                 <div className="space-y-3 rounded-lg border border-blue-100 bg-blue-50/40 p-3.5">
-                  <PrevisaoContrato contrato={contrato} aoSalvar={aoSalvarPrevisao} />
+                  <PrevisaoContrato contrato={contrato} ano={ano} aoSalvar={aoSalvarPrevisao} />
 
                   <dl className="space-y-1 border-t border-blue-200/60 pt-2 text-xs">
-                    <LinhaValor rotulo={`Total lançado em ${ANO_PAGAMENTOS}`} valor={contrato.total_lancado_ano ?? 0} />
+                    <LinhaValor rotulo={`Total lançado em ${ano}`} valor={contrato.total_lancado_ano ?? 0} />
                     <LinhaValor rotulo="Empenho" valor={contrato.empenho} />
                     <LinhaValor rotulo="Reservado" valor={contrato.reservado} />
                     <LinhaValor rotulo="SME" valor={contrato.sme} />
@@ -1125,11 +1155,13 @@ function IconeOrdenacao({ ativa, desc }: { ativa: boolean; desc: boolean }) {
 
 function CartaoContrato({
   contrato,
+  ano,
   aoSalvarPrevisao,
   aoEditar,
   aoExcluir,
 }: {
   contrato: Contrato;
+  ano: number;
   aoSalvarPrevisao: () => void;
   aoEditar: () => void;
   aoExcluir: () => void;
@@ -1252,11 +1284,11 @@ function CartaoContrato({
       {/* Números do controle de pagamentos */}
       <div className="mt-auto pt-3">
         <div className="mb-3 rounded-lg border border-blue-100 bg-blue-50/50 p-3">
-          <PrevisaoContrato contrato={contrato} aoSalvar={aoSalvarPrevisao} />
+          <PrevisaoContrato contrato={contrato} ano={ano} aoSalvar={aoSalvarPrevisao} />
         </div>
         {previsto > 0 || contrato.empenho > 0 || contrato.saldo !== 0 ? (
           <dl className="space-y-1 border-t border-slate-200 pt-3 text-sm">
-            <LinhaValor rotulo={`Total lançado em ${ANO_PAGAMENTOS}`} valor={contrato.total_lancado_ano ?? 0} />
+            <LinhaValor rotulo={`Total lançado em ${ano}`} valor={contrato.total_lancado_ano ?? 0} />
             <LinhaValor rotulo="Empenhado" valor={contrato.empenho} />
             <LinhaValor
               rotulo="Saldo"
@@ -1271,7 +1303,7 @@ function CartaoContrato({
           </dl>
         ) : (
           <p className="border-t border-slate-200 pt-3 text-xs text-slate-500">
-            Sem valores lançados no controle de pagamentos de {ANO_PAGAMENTOS}.
+            Sem valores lançados no controle de pagamentos de {ano}.
           </p>
         )}
       </div>
@@ -1279,7 +1311,15 @@ function CartaoContrato({
   );
 }
 
-function PrevisaoContrato({ contrato, aoSalvar }: { contrato: Contrato; aoSalvar: () => void }) {
+function PrevisaoContrato({
+  contrato,
+  ano,
+  aoSalvar,
+}: {
+  contrato: Contrato;
+  ano: number;
+  aoSalvar: () => void;
+}) {
   const [falha, setFalha] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
   const podeEditar = usePodeEditar();
@@ -1293,7 +1333,7 @@ function PrevisaoContrato({ contrato, aoSalvar }: { contrato: Contrato; aoSalvar
     setSalvando(true);
     setFalha(null);
     try {
-      await api.previsoes.salvar(contrato.id, ANO_PAGAMENTOS, valor);
+      await api.previsoes.salvar(contrato.id, ano, valor);
       aoSalvar();
     } catch (e) {
       setFalha(e instanceof Error ? e.message : 'Não foi possível salvar a previsão.');
@@ -1306,7 +1346,7 @@ function PrevisaoContrato({ contrato, aoSalvar }: { contrato: Contrato; aoSalvar
     <div>
       <div className="grid grid-cols-2 gap-3">
         <div>
-          <p className="text-xs font-semibold text-slate-600">Previsto para {ANO_PAGAMENTOS}</p>
+          <p className="text-xs font-semibold text-slate-600">Previsto para {ano}</p>
           <fieldset disabled={salvando} aria-label={`Previsão anual de ${contrato.fornecedor}`}>
             <ValorEditavel valor={previsto} aoSalvar={salvar} comMoeda destaque />
           </fieldset>
@@ -1373,9 +1413,11 @@ type PorMes = Map<number, Map<number, Pagamento>>;
 
 function PlanilhaPagamentos({
   contratos,
+  ano,
   aoMudarContrato,
 }: {
   contratos: Contrato[];
+  ano: number;
   aoMudarContrato: (c: Contrato) => Contrato;
 }) {
   const [porMes, setPorMes] = useState<PorMes | null>(null);
@@ -1462,8 +1504,10 @@ function PlanilhaPagamentos({
 
   useEffect(() => {
     let ativo = true;
+    setPorMes(null);
+    setFalha(null);
     api.pagamentos
-      .listar(ANO_PAGAMENTOS)
+      .listar(ano)
       .then((linhas) => {
         if (!ativo) return;
         const mapa: PorMes = new Map();
@@ -1481,7 +1525,7 @@ function PlanilhaPagamentos({
     return () => {
       ativo = false;
     };
-  }, []);
+  }, [ano]);
 
   async function salvarMes(contrato: Contrato, mes: number, valor: number | null) {
     const existente = porMes?.get(contrato.id)?.get(mes);
@@ -1490,7 +1534,7 @@ function PlanilhaPagamentos({
       const copia: PorMes = new Map(atual ?? []);
       const doContrato = new Map(copia.get(contrato.id) ?? []);
       if (existente) doContrato.set(mes, { ...existente, valor });
-      else doContrato.set(mes, { id: -mes, id_contrato: contrato.id, ano: ANO_PAGAMENTOS, mes, valor });
+      else doContrato.set(mes, { id: -mes, id_contrato: contrato.id, ano, mes, valor });
       copia.set(contrato.id, doContrato);
       return copia;
     });
@@ -1501,7 +1545,7 @@ function PlanilhaPagamentos({
           ? await api.pagamentos.ajustar(existente.id, { valor })
           : await api.pagamentos.criar({
               id_contrato: contrato.id,
-              ano: ANO_PAGAMENTOS,
+              ano,
               mes,
               valor,
             });
@@ -1526,7 +1570,7 @@ function PlanilhaPagamentos({
       atual.map((c) => (c.id === contrato.id ? { ...c, [campo]: valor ?? 0 } : c)),
     );
     try {
-      const salvo = await api.contratos.ajustar(contrato.id, { [campo]: valor ?? 0 });
+      const salvo = await api.contratos.ajustar(contrato.id, { [campo]: valor ?? 0 }, ano);
       setLocais((atual) => atual.map((c) => (c.id === contrato.id ? salvo : c)));
       aoMudarContrato(salvo);
       setFalha(null);
@@ -1562,7 +1606,7 @@ function PlanilhaPagamentos({
       <details className="rounded-lg border border-blue-100 bg-blue-50/40 px-3 py-2 text-xs text-slate-600">
         <summary className="cursor-pointer list-none rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 [&::-webkit-details-marker]:hidden">
           <strong className="text-slate-900">{ordenados.length}</strong>{' '}
-          {ordenados.length === 1 ? 'contrato' : 'contratos'} · Pagamentos {ANO_PAGAMENTOS} ·{' '}
+          {ordenados.length === 1 ? 'contrato' : 'contratos'} · Pagamentos {ano} ·{' '}
           <span className="font-medium text-blue-700">ⓘ Como funciona</span>
         </summary>
         <p className="mt-2">
@@ -1636,7 +1680,7 @@ function PlanilhaPagamentos({
                       mesAtivo === i ? 'bg-blue-100 text-blue-950' : 'bg-slate-800'
                     }`}
                   >
-                    {m}/{String(ANO_PAGAMENTOS).slice(2)}
+                    {m}/{String(ano).slice(2)}
                   </th>
                 ))}
                 {['Total lançado', 'Faturas futuras', 'Empenho', 'Reservado', 'SME', 'Saldo'].map((t) => (

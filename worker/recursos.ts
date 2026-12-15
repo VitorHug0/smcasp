@@ -55,11 +55,36 @@ export interface Recurso {
   apelido?: string;
 }
 
-const TOTAL_LANCADO_ANO = `(SELECT COALESCE(SUM(pg.valor), 0) FROM pagamentos_contrato pg
-  WHERE pg.id_contrato = c.id AND pg.ano = CAST(strftime('%Y', 'now') AS INTEGER))`;
-const PREVISTO_ANO = `(SELECT pr.valor FROM previsoes_contrato pr WHERE pr.id_contrato = c.id
-  AND pr.ano = CAST(strftime('%Y', 'now') AS INTEGER))`;
-const FATURAS_FUTURAS = `ROUND(COALESCE(${PREVISTO_ANO}, 0) - ${TOTAL_LANCADO_ANO}, 2)`;
+export function selectContratos(ano?: number): string {
+  const filtroAno =
+    ano !== undefined && Number.isInteger(ano)
+      ? String(ano)
+      : `CAST(strftime('%Y', 'now') AS INTEGER)`;
+  const totalLancadoAno = `(SELECT COALESCE(SUM(pg.valor), 0) FROM pagamentos_contrato pg
+  WHERE pg.id_contrato = c.id AND pg.ano = ${filtroAno})`;
+  const previstoAno = `(SELECT pr.valor FROM previsoes_contrato pr WHERE pr.id_contrato = c.id
+  AND pr.ano = ${filtroAno})`;
+  const faturasFuturas = `ROUND(COALESCE(${previstoAno}, 0) - ${totalLancadoAno}, 2)`;
+
+  return `
+      SELECT c.id, c.sei, c.numero_contrato, c.numero_ultimo_ajuste,
+             c.fornecedor, c.objeto, c.document_url,
+             c.data_inicio, c.data_fim_vigencia, c.duracao, c.data_base_reajuste,
+             c.interesse_renovar, c.gestor, c.fiscal,
+             ${faturasFuturas} AS faturas_futuras, c.empenho, c.reservado, c.sme,
+             ROUND(c.empenho + c.reservado + c.sme - (${faturasFuturas}), 2) AS saldo,
+             c.valor_total, c.id_setor, c.status,
+             s.nome  AS setor_nome,
+             s.sigla AS setor_sigla,
+             CASE WHEN c.data_fim_vigencia IS NULL THEN NULL
+                  ELSE CAST(julianday(c.data_fim_vigencia) - julianday(date('now'))
+                            AS INTEGER)
+             END AS dias_para_vencer,
+             ${totalLancadoAno} AS total_lancado_ano,
+             ${previstoAno} AS previsto_ano
+      FROM contratos c
+      LEFT JOIN setores s ON s.id = c.id_setor`;
+}
 
 export const RECURSOS: Record<string, Recurso> = {
   setores: {
@@ -149,24 +174,7 @@ export const RECURSOS: Record<string, Recurso> = {
       },
     ],
     // Previsão informada e lançamentos mensais são independentes e por ano.
-    select: `
-      SELECT c.id, c.sei, c.numero_contrato, c.numero_ultimo_ajuste,
-             c.fornecedor, c.objeto, c.document_url,
-             c.data_inicio, c.data_fim_vigencia, c.duracao, c.data_base_reajuste,
-             c.interesse_renovar, c.gestor, c.fiscal,
-             ${FATURAS_FUTURAS} AS faturas_futuras, c.empenho, c.reservado, c.sme,
-             ROUND(c.empenho + c.reservado + c.sme - (${FATURAS_FUTURAS}), 2) AS saldo,
-             c.valor_total, c.id_setor, c.status,
-             s.nome  AS setor_nome,
-             s.sigla AS setor_sigla,
-             CASE WHEN c.data_fim_vigencia IS NULL THEN NULL
-                  ELSE CAST(julianday(c.data_fim_vigencia) - julianday(date('now'))
-                            AS INTEGER)
-             END AS dias_para_vencer,
-             ${TOTAL_LANCADO_ANO} AS total_lancado_ano,
-             ${PREVISTO_ANO} AS previsto_ano
-      FROM contratos c
-      LEFT JOIN setores s ON s.id = c.id_setor`,
+    select: selectContratos(),
     // Como na planilha: quem termina antes aparece primeiro. Contrato sem
     // término (os que só existem no controle de pagamentos) vai para o fim.
     ordem: `CASE c.status WHEN 'Vigente' THEN 0 WHEN 'Suspenso' THEN 1 ELSE 2 END,

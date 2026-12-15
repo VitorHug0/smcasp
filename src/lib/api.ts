@@ -173,14 +173,20 @@ export const api = {
   },
 
   contratos: {
-    listar: (busca = '') => pedir<Contrato[]>(`/contratos?busca=${encodeURIComponent(busca)}`),
+    listar: (busca = '', ano?: number) => {
+      const params = new URLSearchParams();
+      if (busca) params.set('busca', busca);
+      if (ano) params.set('ano', String(ano));
+      const qs = params.toString();
+      return pedir<Contrato[]>(`/contratos${qs ? `?${qs}` : ''}`);
+    },
     criar: (d: Partial<Contrato>) =>
       pedir<Contrato>('/contratos', { method: 'POST', ...corpo(d) }),
     alterar: (id: number, d: Partial<Contrato>) =>
       pedir<Contrato>(`/contratos/${id}`, { method: 'PUT', ...corpo(d) }),
     /** Corrige um campo só, sem reenviar o contrato inteiro. */
-    ajustar: (id: number, d: Partial<Contrato>) =>
-      pedir<Contrato>(`/contratos/${id}`, { method: 'PATCH', ...corpo(d) }),
+    ajustar: (id: number, d: Partial<Contrato>, ano?: number) =>
+      pedir<Contrato>(`/contratos/${id}${ano ? `?ano=${ano}` : ''}`, { method: 'PATCH', ...corpo(d) }),
     excluir: (id: number) => pedir<void>(`/contratos/${id}`, { method: 'DELETE' }),
   },
 

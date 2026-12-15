@@ -25,7 +25,7 @@ import {
   type Env,
   type ValorSql,
 } from './db';
-import { RECURSOS } from './recursos';
+import { RECURSOS, selectContratos } from './recursos';
 import { MENSAGENS, sessaoDaRequisicao, tratarCadastro, tratarSessao } from './auth';
 import { tratarAdminUsuarios } from './admin';
 import { concluirProcessoComCompra, tratarCompras } from './compras';
@@ -129,10 +129,12 @@ export async function tratarApi(request: Request, env: Env): Promise<Response> {
     const recurso = RECURSOS[partes[0]];
     if (!recurso) return erro('Recurso não encontrado.', 404);
 
+    const anoConsulta = lerAnoParam(url.searchParams);
+
     // ---- coleção -----------------------------------------------------------
     if (partes.length === 1) {
       if (request.method === 'GET') return await listar(env, partes[0], url.searchParams);
-      if (request.method === 'POST') return await criar(env, partes[0], request);
+      if (request.method === 'POST') return await criar(env, partes[0], request, anoConsulta);
       return erro('Método não permitido.', 405);
     }
 
@@ -141,9 +143,9 @@ export async function tratarApi(request: Request, env: Env): Promise<Response> {
       const id = Number(partes[1]);
       if (!Number.isInteger(id) || id <= 0) return erro('Identificador inválido.', 400);
 
-      if (request.method === 'GET') return await obter(env, partes[0], id);
-      if (request.method === 'PUT') return await alterar(env, partes[0], id, request, false);
-      if (request.method === 'PATCH') return await alterar(env, partes[0], id, request, true);
+      if (request.method === 'GET') return await obter(env, partes[0], id, anoConsulta);
+      if (request.method === 'PUT') return await alterar(env, partes[0], id, request, false, anoConsulta);
+      if (request.method === 'PATCH') return await alterar(env, partes[0], id, request, true, anoConsulta);
       if (request.method === 'DELETE') return await excluir(env, partes[0], id);
       return erro('Método não permitido.', 405);
     }
@@ -192,6 +194,17 @@ const COLUNA_SETOR: Record<string, string> = {
   processos: 'p.id_setor',
   aquisicoes: 'a.id_setor_destino',
 };
+
+function lerAnoParam(params: URLSearchParams): number | undefined {
+  const bruto = params.get('ano');
+  if (!bruto) return undefined;
+  const n = Number(bruto);
+  return Number.isInteger(n) && n >= 2000 && n <= 2100 ? n : undefined;
+}
+
+function selectDoRecurso(nome: string, ano?: number): string {
+  return nome === 'contratos' ? selectContratos(ano) : RECURSOS[nome].select;
+}
 
 async function listar(env: Env, nome: string, params: URLSearchParams): Promise<Response> {
   const recurso = RECURSOS[nome];
@@ -275,8 +288,9 @@ async function listar(env: Env, nome: string, params: URLSearchParams): Promise<
   // Pagamentos são doze linhas por contrato, então o teto precisa ser mais
   // alto que o das outras listas para caber um ano inteiro de uma vez.
   const teto = nome === 'pagamentos' ? 5000 : 500;
+  const selectBase = selectDoRecurso(nome, lerAnoParam(params));
   const sql =
-    `${recurso.select} ` +
+    `${selectBase} ` +
     (condicoes.length ? `WHERE ${condicoes.join(' AND ')} ` : '') +
     `ORDER BY ${recurso.ordem} LIMIT ${teto}`;
 
@@ -286,20 +300,20 @@ async function listar(env: Env, nome: string, params: URLSearchParams): Promise<
   return json(results);
 }
 
-async function obter(env: Env, nome: string, id: number): Promise<Response> {
+async function obter(env: Env, nome: string, id: number, ano?: number): Promise<Response> {
   const recurso = RECURSOS[nome];
   // 'setores' consulta a tabela sem apelido; os outros usam o apelido
   // declarado no recurso, ou a primeira letra da tabela por convenção.
   const prefixo =
     nome === 'setores' ? '' : `${recurso.apelido ?? recurso.tabela[0]}.`;
-  const registro = await env.DB.prepare(`${recurso.select} WHERE ${prefixo}id = ?`)
+  const registro = await env.DB.prepare(`${selectDoRecurso(nome, ano)} WHERE ${prefixo}id = ?`)
     .bind(id)
     .first();
   if (!registro) return erro('Registro não encontrado.', 404);
   return json(registro);
 }
 
-async function criar(env: Env, nome: string, request: Request): Promise<Response> {
+async function criar(env: Env, nome: string, request: Request, ano?: number): Promise<Response> {
   const recurso = RECURSOS[nome];
   const corpo = await lerCorpo(request);
   if (nome === 'processos' && corpo.etapa === 'Concluído') {
@@ -323,7 +337,7 @@ async function criar(env: Env, nome: string, request: Request): Promise<Response
   if (nome === 'processos') {
     await garantirChecklistInicial(env, criado.id, (dados.modalidade as string) ?? null);
   }
-  return await obter(env, nome, criado.id);
+  return await obter(env, nome, criado.id, ano);
 }
 
 async function alterar(
@@ -332,6 +346,7 @@ async function alterar(
   id: number,
   request: Request,
   parcial: boolean,
+  ano?: number,
 ): Promise<Response> {
   const recurso = RECURSOS[nome];
   const corpo = await lerCorpo(request);
@@ -354,7 +369,7 @@ async function alterar(
     .bind(...(valores as ValorSql[]))
     .first<{ id: number }>();
   if (!alterado) return erro('Registro não encontrado.', 404);
-  return await obter(env, nome, id);
+  return await obter(env, nome, id, ano);
 }
 
 async function excluir(env: Env, nome: string, id: number): Promise<Response> {

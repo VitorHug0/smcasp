@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { LogOut, Menu, RefreshCw } from 'lucide-react';
 import { api, quandoPerderSessao } from './lib/api';
+import { anoPadrao, anosDisponiveis } from './lib/anos';
 import { ITENS_MENU, MenuLateral, telaDoCaminho } from './components/MenuLateral';
 import {
   ROTA_AGUARDANDO,
@@ -60,7 +61,7 @@ export default function App() {
       return false;
     }
   });
-  const [ano, setAno] = useState(new Date().getFullYear());
+  const [ano, setAno] = useState(() => anoPadrao());
   const [versao, setVersao] = useState(0);
 
   /**
@@ -194,7 +195,7 @@ export default function App() {
     navegar(ROTA_LOGIN, true);
   }
 
-  const anos = Array.from({ length: 5 }, (_, i) => new Date().getFullYear() - i);
+  const anos = anosDisponiveis();
 
   // ---- Telas de fora --------------------------------------------------------
 

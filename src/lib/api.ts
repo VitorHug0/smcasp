@@ -220,6 +220,11 @@ export const api = {
     excluir: (id: number) => pedir<void>(`/processos/${id}`, { method: 'DELETE' }),
     concluirComCompra: (id: number, d: DadosCompra) =>
       pedir<Compra>(`/processos/${id}/concluir-compra`, { method: 'POST', ...corpo(d) }),
+    concluirComCompras: (id: number, compras: DadosCompra[]) =>
+      pedir<{ compras: Compra[]; valor_total: number }>(`/processos/${id}/concluir-compra`, {
+        method: 'POST',
+        ...corpo({ compras }),
+      }),
     concluir: (id: number, desfecho: Exclude<DesfechoProcesso, 'Concluído com compra'>, substituido_por?: string) =>
       pedir<Processo>(`/processos/${id}/concluir`, {
         method: 'POST',

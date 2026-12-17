@@ -307,7 +307,64 @@ export function interpretarNotaEmpenho(textoOriginal: string): NotaEmpenhoExtrai
   };
 }
 
-export async function processarNotaEmpenho(arquivo: File) {
+function dividirBlocosNotaEmpenho(textoOriginal: string): string[] {
+  const texto = textoOriginal.replace(/\r/g, '\n').replace(/\n{2,}/g, '\n').trim();
+  if (!texto) return [];
+
+  // Cada Nota de Empenho do SIM/AVMB inicia uma seção "Dados do Empenho".
+  const marcadoresDados = [...texto.matchAll(/(?:^|\n)\s*Dados\s+do\s+Empenho\b/gi)];
+  if (marcadoresDados.length >= 2) {
+    return marcadoresDados
+      .map((m, idx) => {
+        const inicio = m.index ?? 0;
+        const fim = marcadoresDados[idx + 1]?.index ?? texto.length;
+        return texto.slice(inicio, fim).trim();
+      })
+      .filter(Boolean);
+  }
+
+  // Fallback para PDFs agrupados que repitam o título "NOTA DE EMPENHO".
+  const marcadoresTitulo = [...texto.matchAll(/(?:^|\n)\s*NOTA\s+DE\s+EMPENHO\b/gi)];
+  if (marcadoresTitulo.length >= 2) {
+    return marcadoresTitulo
+      .map((m, idx) => {
+        const inicio = m.index ?? 0;
+        const fim = marcadoresTitulo[idx + 1]?.index ?? texto.length;
+        return texto.slice(inicio, fim).trim();
+      })
+      .filter(Boolean);
+  }
+
+  return [texto];
+}
+
+/**
+ * Interpreta um texto que pode conter uma ou várias Notas de Empenho agrupadas
+ * no mesmo PDF, devolvendo cada empenho separado.
+ */
+export function interpretarNotasEmpenho(textoOriginal: string): NotaEmpenhoExtraida[] {
+  const blocos = dividirBlocosNotaEmpenho(textoOriginal);
+  if (!blocos.length) return [interpretarNotaEmpenho(textoOriginal)];
+
+  const notas = blocos.map((bloco) => interpretarNotaEmpenho(bloco));
+  if (notas.length <= 1) return notas;
+
+  const validas = notas.filter(
+    (nota) => Boolean(nota.numero_empenho || nota.itens.length > 0 || nota.valor_total > 0),
+  );
+  return validas.length ? validas : notas;
+}
+
+export async function processarNotasEmpenho(arquivo: File): Promise<{
+  notas: NotaEmpenhoExtraida[];
+  hash: string;
+  nome: string;
+}> {
   const { texto, hash } = await extrairTextoPdf(arquivo);
-  return { dados: interpretarNotaEmpenho(texto), hash };
+  return { notas: interpretarNotasEmpenho(texto), hash, nome: arquivo.name };
+}
+
+export async function processarNotaEmpenho(arquivo: File) {
+  const { notas, hash } = await processarNotasEmpenho(arquivo);
+  return { dados: notas[0], hash };
 }

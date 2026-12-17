@@ -45,7 +45,7 @@ export function Compras({ setores }: Props) {
 
   async function excluir(compra: Compra) {
     const avisoProcesso = compra.id_processo
-      ? '\n\nO processo vinculado será reaberto na etapa AUDESP/PNCP.'
+      ? '\n\nSe este for o único empenho vinculado ao processo, o processo será reaberto na etapa AUDESP/PNCP.'
       : '';
     if (!confirm(`Excluir ${compra.numero_empenho ? `a compra do Empenho ${compra.numero_empenho}` : 'este registro histórico'}? Esta ação não pode ser desfeita.${avisoProcesso}`)) return;
     try { await api.compras.excluir(compra.id); recarregar(); }

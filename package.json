@@ -17,6 +17,7 @@
     "db:tarefas": "wrangler d1 execute secretaria-db --remote --file=./migrations/0008_tarefas.sql",
     "db:checklists": "wrangler d1 execute secretaria-db --remote --file=./migrations/0009_checklists_processo.sql",
     "db:fornecedores": "wrangler d1 execute secretaria-db --remote --file=./migrations/0010_fornecedores.sql",
+    "db:multiplos-empenhos": "wrangler d1 execute secretaria-db --remote --file=./migrations/0011_compras_multiplos_empenhos.sql",
     "db:backup": "wrangler d1 export secretaria-db --remote --output=backup.sql",
     "start": "npm run build && wrangler dev",
     "deploy": "npm run build && wrangler deploy"

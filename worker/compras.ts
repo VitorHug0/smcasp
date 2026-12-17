@@ -228,42 +228,106 @@ export async function concluirProcessoComCompra(
   if (processo.etapa === 'Concluído') return erro('Este processo já está concluído.', 409);
 
   const corpo = await lerCorpo(request);
-  const compra = validarCompra(corpo);
-  const atual = String(processo.sei ?? '').trim().toLocaleUpperCase('pt-BR');
-  const informado = compra.numero_processo.trim().toLocaleUpperCase('pt-BR');
-  if (!atual || atual !== informado) {
-    return erro(
-      `O número do processo identificado na Nota de Empenho não corresponde ao processo atual. Processo atual: ${processo.sei ?? 'não informado'}. Processo identificado: ${compra.numero_processo}.`,
-      409,
-    );
+  const emLote = Array.isArray(corpo.compras);
+  const brutos = emLote ? corpo.compras as unknown[] : [corpo];
+  if (brutos.length === 0) {
+    throw new ErroDeValidacao('Informe pelo menos uma Nota de Empenho para concluir o processo.');
   }
-  const repetida = await duplicada(env, compra);
-  if (repetida) return repetida;
+  if (brutos.length > 50) {
+    throw new ErroDeValidacao('É possível registrar no máximo 50 empenhos por encerramento.');
+  }
 
-  const comandos = [env.DB.prepare(`
-    INSERT INTO compras
-      (numero_empenho, numero_processo, data_compra, fornecedor_nome,
-       fornecedor_documento, id_setor_responsavel, id_processo, valor_total, nota_nome, nota_hash)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .bind(compra.numero_empenho, compra.numero_processo, compra.data_compra,
-      compra.fornecedor_nome, compra.fornecedor_documento, compra.id_setor_responsavel,
-      idProcesso, compra.valor_total, compra.nota_nome, compra.nota_hash),
-    ...compra.itens.map((item, ordem) => insertItem(
-      env,
-      `(SELECT id FROM compras WHERE numero_empenho = ? COLLATE NOCASE)`,
-      compra.numero_empenho,
-      item,
-      ordem,
-    )),
+  const compras = brutos.map((item, idx) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new ErroDeValidacao(`Os dados do empenho ${idx + 1} são inválidos.`);
+    }
+    return validarCompra(item as Record<string, unknown>);
+  });
+
+  const atual = String(processo.sei ?? '').trim().toLocaleUpperCase('pt-BR');
+  const numerosVistos = new Set<string>();
+  const contagemHash = new Map<string, number>();
+
+  for (const compra of compras) {
+    const informado = compra.numero_processo.trim().toLocaleUpperCase('pt-BR');
+    if (!atual || atual !== informado) {
+      return erro(
+        `O número do processo identificado no Empenho ${compra.numero_empenho} não corresponde ao processo atual. Processo atual: ${processo.sei ?? 'não informado'}. Processo identificado: ${compra.numero_processo}.`,
+        409,
+      );
+    }
+    const chaveEmpenho = compra.numero_empenho.trim().toLocaleUpperCase('pt-BR');
+    if (numerosVistos.has(chaveEmpenho)) {
+      return erro(`O Empenho ${compra.numero_empenho} aparece duplicado na lista de encerramento.`, 409);
+    }
+    numerosVistos.add(chaveEmpenho);
+    if (compra.nota_hash) {
+      contagemHash.set(compra.nota_hash, (contagemHash.get(compra.nota_hash) ?? 0) + 1);
+    }
+  }
+
+  // Quando dois ou mais empenhos vêm do mesmo PDF agrupado, diferenciamos o
+  // nota_hash por número de empenho de forma determinística (mantém compatibilidade
+  // inclusive antes da aplicação da migration 0011 e impede reimportação duplicada).
+  for (const compra of compras) {
+    if (compra.nota_hash && (contagemHash.get(compra.nota_hash) ?? 0) > 1) {
+      compra.nota_hash = `${compra.nota_hash}:${compra.numero_empenho.trim().toLocaleUpperCase('pt-BR')}`;
+    }
+  }
+
+  for (const compra of compras) {
+    const repetida = await duplicada(env, compra);
+    if (repetida) return repetida;
+  }
+
+  const comandos = [
+    ...compras.flatMap((compra) => [
+      env.DB.prepare(`
+        INSERT INTO compras
+          (numero_empenho, numero_processo, data_compra, fornecedor_nome,
+           fornecedor_documento, id_setor_responsavel, id_processo, valor_total, nota_nome, nota_hash)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .bind(
+          compra.numero_empenho,
+          compra.numero_processo,
+          compra.data_compra,
+          compra.fornecedor_nome,
+          compra.fornecedor_documento,
+          compra.id_setor_responsavel,
+          idProcesso,
+          compra.valor_total,
+          compra.nota_nome,
+          compra.nota_hash,
+        ),
+      ...compra.itens.map((item, ordem) => insertItem(
+        env,
+        `(SELECT id FROM compras WHERE numero_empenho = ? COLLATE NOCASE)`,
+        compra.numero_empenho,
+        item,
+        ordem,
+      )),
+    ]),
     env.DB.prepare(`UPDATE processos
       SET etapa = 'Concluído', data_conclusao = date('now'),
           desfecho = 'Concluído com compra', substituido_por = NULL
       WHERE id = ? AND etapa <> 'Concluído'`).bind(idProcesso),
   ];
+
   await env.DB.batch(comandos);
-  const salvo = await env.DB.prepare('SELECT id FROM compras WHERE numero_empenho = ? COLLATE NOCASE')
-    .bind(compra.numero_empenho).first<{ id: number }>();
-  return salvo ? obterCompra(env, salvo.id) : erro('Não foi possível concluir o processo.', 500);
+
+  if (!emLote) {
+    const salvo = await env.DB.prepare('SELECT id FROM compras WHERE numero_empenho = ? COLLATE NOCASE')
+      .bind(compras[0].numero_empenho).first<{ id: number }>();
+    return salvo ? obterCompra(env, salvo.id) : erro('Não foi possível concluir o processo.', 500);
+  }
+
+  const placeholders = compras.map(() => '?').join(', ');
+  const { results } = await env.DB.prepare(
+    `${SELECT_COMPRA} WHERE c.id_processo = ? AND c.numero_empenho IN (${placeholders}) ORDER BY c.id`,
+  ).bind(idProcesso, ...compras.map((c) => c.numero_empenho)).all();
+
+  const valorTotal = centavos(compras.reduce((soma, c) => soma + c.valor_total, 0));
+  return json({ compras: results, valor_total: valorTotal });
 }
 
 export async function tratarCompras(
@@ -298,12 +362,20 @@ export async function tratarCompras(
       .first<{ id_processo: number | null }>();
     if (!vinculada) return erro('Compra não encontrada.', 404);
     if (vinculada.id_processo) {
-      await env.DB.batch([
-        env.DB.prepare(`UPDATE processos SET etapa = 'AUDESP/PNCP', data_conclusao = NULL WHERE id = ?`)
-          .bind(vinculada.id_processo),
-        env.DB.prepare('DELETE FROM compras WHERE id = ?').bind(id),
-      ]);
-      return json({ ok: true, processo_reaberto: true });
+      const outras = await env.DB.prepare(
+        'SELECT COUNT(*) AS total FROM compras WHERE id_processo = ? AND id <> ?',
+      ).bind(vinculada.id_processo, id).first<{ total: number }>();
+      const reabrir = (outras?.total ?? 0) === 0;
+      if (reabrir) {
+        await env.DB.batch([
+          env.DB.prepare(`UPDATE processos SET etapa = 'AUDESP/PNCP', data_conclusao = NULL, desfecho = NULL WHERE id = ?`)
+            .bind(vinculada.id_processo),
+          env.DB.prepare('DELETE FROM compras WHERE id = ?').bind(id),
+        ]);
+      } else {
+        await env.DB.prepare('DELETE FROM compras WHERE id = ?').bind(id).run();
+      }
+      return json({ ok: true, processo_reaberto: reabrir });
     }
     const resultado = await env.DB.prepare('DELETE FROM compras WHERE id = ?').bind(id).run();
     return resultado.meta.changes ? json({ ok: true }) : erro('Compra não encontrada.', 404);

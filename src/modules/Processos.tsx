@@ -37,7 +37,7 @@ import { useDados } from '../hooks/useDados';
 import { usePodeEditar } from '../lib/permissoes';
 import { exportarParaExcel } from '../lib/exportarProcessos';
 import { opcoesDeSetor } from '../lib/setores';
-import { dataBR } from '../lib/formato';
+import { dataBR, moeda } from '../lib/formato';
 import { Avatar } from '../components/Avatar';
 import { BotaoCopiar } from '../components/BotaoCopiar';
 import { Botao } from '../components/ui/Botao';
@@ -46,11 +46,12 @@ import { CampoLista, CampoTexto } from '../components/ui/Campo';
 import { SelecaoNaLinha, TextoEditavel } from '../components/ui/CelulaEditavel';
 import { AvisoErro, Carregando, Falha } from '../components/ui/Estados';
 import { DESFECHOS_PROCESSO, ETAPAS_DO_QUADRO, MODALIDADES, PRIORIDADES } from '../lib/types';
-import { processarNotaEmpenho } from '../lib/notaEmpenho';
+import { processarNotasEmpenho } from '../lib/notaEmpenho';
 import {
   FormularioCompra,
   dadosDoFormulario,
   estadoCompraInicial,
+  totalFormulario,
   validarFormularioCompra,
   type FormularioCompraEstado,
 } from '../components/compras/FormularioCompra';
@@ -2005,65 +2006,228 @@ function MenuAcoesProcesso({
 // Encerramento do processo
 // -----------------------------------------------------------------------------
 
+interface EmpenhoEmConferencia {
+  uid: string;
+  form: FormularioCompraEstado;
+  nota_nome: string | null;
+  nota_hash: string | null;
+  avisos: string[];
+  erros: Record<string, string>;
+}
+
 function ModalConclusao({ processo, setores, aoFechar, aoConcluir }: {
   processo: Processo | null;
   setores: Setor[];
   aoFechar: () => void;
   aoConcluir: (desfecho: DesfechoProcesso) => void;
 }) {
-  const [arquivo, setArquivo] = useState<File | null>(null);
-  const [form, setForm] = useState<FormularioCompraEstado>(() => estadoCompraInicial());
-  const [hash, setHash] = useState('');
-  const [avisos, setAvisos] = useState<string[]>([]);
-  const [erros, setErros] = useState<Record<string, string>>({});
+  const [arquivos, setArquivos] = useState<File[]>([]);
+  const [empenhos, setEmpenhos] = useState<EmpenhoEmConferencia[]>([]);
+  const [abertos, setAbertos] = useState<Set<string>>(() => new Set());
   const [falha, setFalha] = useState<string | null>(null);
   const [processando, setProcessando] = useState(false);
   const [confirmando, setConfirmando] = useState(false);
   const [conferindo, setConferindo] = useState(false);
   const [desfecho, setDesfecho] = useState<DesfechoProcesso | ''>('');
   const [substituidoPor, setSubstituidoPor] = useState('');
+  const contadorUid = useRef(0);
   const chave = processo?.id ?? 0;
   const [chaveAnterior, setChaveAnterior] = useState(chave);
   if (chaveAnterior !== chave) {
-    setChaveAnterior(chave); setArquivo(null); setForm(estadoCompraInicial()); setHash('');
-    setAvisos([]); setErros({}); setFalha(null); setConferindo(false);
-    setDesfecho(''); setSubstituidoPor('');
+    setChaveAnterior(chave);
+    setArquivos([]);
+    setEmpenhos([]);
+    setAbertos(new Set());
+    setFalha(null);
+    setConferindo(false);
+    setDesfecho('');
+    setSubstituidoPor('');
   }
 
-  async function processar() {
-    if (!arquivo) { setFalha('Selecione a Nota de Empenho em PDF.'); return; }
-    setProcessando(true); setFalha(null);
+  function proximoUid(): string {
+    contadorUid.current += 1;
+    return `emp-${chave}-${contadorUid.current}`;
+  }
+
+  function adicionarArquivosNaFila(listaArquivos: FileList | null) {
+    if (!listaArquivos || listaArquivos.length === 0) return;
+    const novos = Array.from(listaArquivos);
+    setArquivos((atuais) => {
+      const vistos = new Set(atuais.map((f) => `${f.name}:${f.size}:${f.lastModified}`));
+      const filtrados = novos.filter((f) => !vistos.has(`${f.name}:${f.size}:${f.lastModified}`));
+      return [...atuais, ...filtrados];
+    });
+    setFalha(null);
+  }
+
+  async function processarListaDeArquivos(lista: File[], anexar: boolean) {
+    if (lista.length === 0) {
+      setFalha('Selecione pelo menos uma Nota de Empenho em PDF.');
+      return;
+    }
+    setProcessando(true);
+    setFalha(null);
     try {
-      const resultado = await processarNotaEmpenho(arquivo);
-      setForm(estadoCompraInicial(resultado.dados));
-      setHash(resultado.hash);
-      setAvisos(resultado.dados.avisos);
-      setConferindo(true);
+      const extraidos: EmpenhoEmConferencia[] = [];
+      for (const arquivo of lista) {
+        const resultado = await processarNotasEmpenho(arquivo);
+        for (const nota of resultado.notas) {
+          const formInicial = estadoCompraInicial(nota);
+          if (!formInicial.id_setor_responsavel && processo?.id_setor) {
+            formInicial.id_setor_responsavel = String(processo.id_setor);
+          }
+          extraidos.push({
+            uid: proximoUid(),
+            form: formInicial,
+            nota_nome: resultado.nome,
+            nota_hash: resultado.hash,
+            avisos: nota.avisos,
+            erros: {},
+          });
+        }
+      }
+      if (extraidos.length === 0) {
+        setFalha('Nenhuma Nota de Empenho foi identificada nos arquivos selecionados.');
+        return;
+      }
+      if (anexar) {
+        setEmpenhos((atuais) => [...atuais, ...extraidos]);
+        setAbertos((atuais) => {
+          const proximo = new Set(atuais);
+          proximo.add(extraidos[0].uid);
+          return proximo;
+        });
+      } else {
+        setEmpenhos(extraidos);
+        setAbertos(new Set([extraidos[0].uid]));
+        setConferindo(true);
+      }
     } catch (e) {
       setFalha(e instanceof Error ? e.message : 'Não foi possível processar o PDF.');
-    } finally { setProcessando(false); }
+    } finally {
+      setProcessando(false);
+    }
   }
 
-  const divergente = Boolean(
-    conferindo && processo?.sei && form.numero_processo.trim() &&
-    processo.sei.trim().toLocaleUpperCase('pt-BR') !== form.numero_processo.trim().toLocaleUpperCase('pt-BR'),
+  function adicionarEmpenhoManual() {
+    const base = estadoCompraInicial();
+    base.numero_processo = processo?.sei ?? '';
+    base.id_setor_responsavel = processo?.id_setor ? String(processo.id_setor) : '';
+    const novo: EmpenhoEmConferencia = {
+      uid: proximoUid(),
+      form: base,
+      nota_nome: null,
+      nota_hash: null,
+      avisos: [],
+      erros: {},
+    };
+    setEmpenhos((atuais) => [...atuais, novo]);
+    setAbertos((atuais) => {
+      const proximo = new Set(atuais);
+      proximo.add(novo.uid);
+      return proximo;
+    });
+    setFalha(null);
+  }
+
+  function atualizarFormularioEmpenho(uid: string, form: FormularioCompraEstado) {
+    setEmpenhos((atuais) =>
+      atuais.map((emp) => (emp.uid === uid ? { ...emp, form, erros: {} } : emp)),
+    );
+  }
+
+  function removerEmpenho(uid: string) {
+    setEmpenhos((atuais) => atuais.filter((emp) => emp.uid !== uid));
+    setAbertos((atuais) => {
+      const proximo = new Set(atuais);
+      proximo.delete(uid);
+      return proximo;
+    });
+  }
+
+  function alternarAberto(uid: string) {
+    setAbertos((atuais) => {
+      const proximo = new Set(atuais);
+      if (proximo.has(uid)) proximo.delete(uid);
+      else proximo.add(uid);
+      return proximo;
+    });
+  }
+
+  const processoSeiNorm = (processo?.sei ?? '').trim().toLocaleUpperCase('pt-BR');
+  const empenhoDivergente = (emp: EmpenhoEmConferencia) => Boolean(
+    conferindo && processoSeiNorm && emp.form.numero_processo.trim() &&
+    processoSeiNorm !== emp.form.numero_processo.trim().toLocaleUpperCase('pt-BR'),
   );
 
+  const totalGeral = Math.round(
+    empenhos.reduce((soma, emp) => soma + totalFormulario(emp.form), 0) * 100,
+  ) / 100;
+
+  const fornecedoresUnicos = useMemo(() => {
+    const nomes = new Set<string>();
+    for (const emp of empenhos) {
+      const chaveFornecedor = (emp.form.fornecedor_documento || emp.form.fornecedor_nome).trim().toLocaleUpperCase('pt-BR');
+      if (chaveFornecedor) nomes.add(chaveFornecedor);
+    }
+    return nomes.size;
+  }, [empenhos]);
+
   async function confirmar() {
-    if (!processo || !arquivo) return;
-    const encontrados = validarFormularioCompra(form);
-    if (divergente) encontrados.numero_processo = 'O número deve corresponder ao processo atual.';
-    setErros(encontrados);
-    if (Object.keys(encontrados).length) return;
-    setConfirmando(true); setFalha(null);
+    if (!processo || empenhos.length === 0) return;
+
+    const numerosContagem = new Map<string, number>();
+    for (const emp of empenhos) {
+      const chaveEmp = emp.form.numero_empenho.trim().toLocaleUpperCase('pt-BR');
+      if (chaveEmp) numerosContagem.set(chaveEmp, (numerosContagem.get(chaveEmp) ?? 0) + 1);
+    }
+
+    let temErros = false;
+    const comErro = new Set<string>();
+    const validados = empenhos.map((emp) => {
+      const encontrados = validarFormularioCompra(emp.form);
+      if (empenhoDivergente(emp)) {
+        encontrados.numero_processo = 'O número deve corresponder ao processo atual.';
+      }
+      const chaveEmp = emp.form.numero_empenho.trim().toLocaleUpperCase('pt-BR');
+      if (chaveEmp && (numerosContagem.get(chaveEmp) ?? 0) > 1) {
+        encontrados.numero_empenho = 'Este número de empenho está duplicado na lista.';
+      }
+      if (Object.keys(encontrados).length > 0) {
+        temErros = true;
+        comErro.add(emp.uid);
+      }
+      return { ...emp, erros: encontrados };
+    });
+
+    setEmpenhos(validados);
+    if (temErros) {
+      setAbertos((atuais) => new Set([...atuais, ...comErro]));
+      setFalha(
+        empenhos.length > 1
+          ? 'Revise os campos destacados nos empenhos antes de encerrar o processo.'
+          : null,
+      );
+      return;
+    }
+
+    setConfirmando(true);
+    setFalha(null);
     try {
-      await api.processos.concluirComCompra(processo.id, {
-        ...dadosDoFormulario(form), nota_nome: arquivo.name, nota_hash: hash,
-      });
+      await api.processos.concluirComCompras(
+        processo.id,
+        validados.map((emp) => ({
+          ...dadosDoFormulario(emp.form),
+          nota_nome: emp.nota_nome,
+          nota_hash: emp.nota_hash,
+        })),
+      );
       aoConcluir('Concluído com compra');
     } catch (e) {
       setFalha(e instanceof ErroDaApi ? e.message : 'Não foi possível concluir o processo. Nenhum dado foi alterado.');
-    } finally { setConfirmando(false); }
+    } finally {
+      setConfirmando(false);
+    }
   }
 
   async function confirmarSemCompra() {
@@ -2083,8 +2247,11 @@ function ModalConclusao({ processo, setores, aoFechar, aoConcluir }: {
 
   function escolherDesfecho(valor: string) {
     setDesfecho(valor as DesfechoProcesso | '');
-    setFalha(null); setConferindo(false); setArquivo(null); setHash('');
-    setAvisos([]); setErros({});
+    setFalha(null);
+    setConferindo(false);
+    setArquivos([]);
+    setEmpenhos([]);
+    setAbertos(new Set());
     if (valor !== 'Substituído por outro processo') setSubstituidoPor('');
   }
 
@@ -2092,8 +2259,18 @@ function ModalConclusao({ processo, setores, aoFechar, aoConcluir }: {
     descricao="Escolha como o processo foi encerrado. Somente a conclusão com compra exige Nota de Empenho." aoFechar={aoFechar}
     rodape={<><Botao aparencia="neutro" onClick={aoFechar}>Cancelar</Botao>
       {desfecho === 'Concluído com compra' ? (
-        conferindo ? <Botao aparencia="primario" onClick={confirmar} carregando={confirmando}>Confirmar compra e encerrar</Botao> :
-          <Botao aparencia="primario" onClick={processar} carregando={processando} disabled={!arquivo}>Processar Nota de Empenho</Botao>
+        conferindo ? (
+          <Botao aparencia="primario" onClick={confirmar} carregando={confirmando} disabled={empenhos.length === 0}>
+            {empenhos.length > 1
+              ? `Confirmar ${empenhos.length} empenhos e encerrar`
+              : 'Confirmar compra e encerrar'}
+          </Botao>
+        ) : (
+          <Botao aparencia="primario" onClick={() => processarListaDeArquivos(arquivos, false)}
+            carregando={processando} disabled={arquivos.length === 0}>
+            {arquivos.length > 1 ? `Processar ${arquivos.length} PDFs` : 'Processar Nota de Empenho'}
+          </Botao>
+        )
       ) : (
         <Botao aparencia="primario" onClick={confirmarSemCompra} carregando={confirmando}
           disabled={!desfecho || (desfecho === 'Substituído por outro processo' && !substituidoPor.trim())}>
@@ -2121,26 +2298,238 @@ function ModalConclusao({ processo, setores, aoFechar, aoConcluir }: {
         </div>
       )}
 
-      {desfecho === 'Concluído com compra' && (!conferindo ? <div>
-        <p className="mb-4 text-sm text-slate-700">Anexe a Nota de Empenho para concluir <strong>{processo?.objeto}</strong> com compra.</p>
+      {desfecho === 'Concluído com compra' && (!conferindo ? <div className="space-y-3">
+        <p className="text-sm text-slate-700">
+          Anexe a Nota de Empenho para concluir <strong>{processo?.objeto}</strong> com compra.
+          Você pode enviar <strong>um PDF agrupado</strong> com vários empenhos ou selecionar <strong>vários PDFs separados</strong> (ex.: um por lote ou fornecedor).
+        </p>
         <label className="flex cursor-pointer flex-col items-center gap-3 rounded-xl border-2 border-dashed border-slate-300 p-8 text-center hover:border-marca-400 hover:bg-marca-50/40">
           <FileUp className="size-8 text-marca-600" />
-          <span className="font-semibold text-slate-800">{arquivo?.name ?? 'Selecionar PDF'}</span>
-          <span className="text-xs text-slate-500">PDF com texto nativo, até 5 MB. OCR não é realizado.</span>
-          <input type="file" accept="application/pdf,.pdf" className="sr-only"
-            onChange={(e) => { setArquivo(e.target.files?.[0] ?? null); setFalha(null); }} />
+          <span className="font-semibold text-slate-800">
+            {arquivos.length === 0
+              ? 'Selecionar PDF(s) de Nota de Empenho'
+              : 'Adicionar mais PDF(s)'}
+          </span>
+          <span className="text-xs text-slate-500">
+            Um ou vários PDFs com texto nativo, até 5 MB cada. OCR não é realizado.
+          </span>
+          <input
+            type="file"
+            accept="application/pdf,.pdf"
+            multiple
+            className="sr-only"
+            onChange={(e) => {
+              adicionarArquivosNaFila(e.target.files);
+              e.target.value = '';
+            }}
+          />
         </label>
-      </div> : <>
-        {avisos.length > 0 && <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
-          <p className="font-bold">Alguns dados não puderam ser confirmados automaticamente.</p>
-          <p className="mt-1">Revise: {avisos.join(', ')}.</p>
-        </div>}
-        {divergente && <div className="rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-900">
-          <p className="font-bold">ATENÇÃO — o processo da Nota não corresponde ao processo atual.</p>
-          <p className="mt-1">Processo atual: <strong>{processo?.sei ?? 'não informado'}</strong><br />Processo identificado: <strong>{form.numero_processo || 'não identificado'}</strong></p>
-        </div>}
-        <FormularioCompra form={form} aoMudar={setForm} setores={setores} erros={erros} processoBloqueado />
-      </>)}
+
+        {arquivos.length > 0 && (
+          <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-slate-50 text-sm">
+            {arquivos.map((arq, idx) => (
+              <li key={`${arq.name}-${arq.lastModified}-${idx}`} className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                <span className="truncate font-medium text-slate-800" title={arq.name}>{arq.name}</span>
+                <button
+                  type="button"
+                  onClick={() => setArquivos((atuais) => atuais.filter((_, i) => i !== idx))}
+                  className="rounded-md p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                  aria-label={`Remover ${arq.name}`}
+                >
+                  <X className="size-4" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div> : <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+          <div className="text-sm text-slate-700">
+            <strong className="text-slate-900">
+              {empenhos.length} {empenhos.length === 1 ? 'empenho identificado' : 'empenhos identificados'}
+            </strong>
+            {fornecedoresUnicos > 1 && (
+              <span className="ml-2 rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-semibold text-blue-800">
+                {fornecedoresUnicos} fornecedores
+              </span>
+            )}
+            <span className="ml-2 text-slate-500">
+              · Total geral: <strong className="text-slate-900">{moeda(totalGeral)}</strong>
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">
+              <FileUp className="size-3.5" />
+              {processando ? 'Lendo PDF…' : 'Adicionar outro PDF'}
+              <input
+                type="file"
+                accept="application/pdf,.pdf"
+                multiple
+                disabled={processando}
+                className="sr-only"
+                onChange={(e) => {
+                  const selecionados = e.target.files ? Array.from(e.target.files) : [];
+                  e.target.value = '';
+                  if (selecionados.length > 0) void processarListaDeArquivos(selecionados, true);
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              onClick={adicionarEmpenhoManual}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              <Plus className="size-3.5" />
+              Empenho manual
+            </button>
+          </div>
+        </div>
+
+        {empenhos.length === 1 ? (() => {
+          const emp = empenhos[0];
+          const divergente = empenhoDivergente(emp);
+          return <>
+            {emp.avisos.length > 0 && <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+              <p className="font-bold">Alguns dados não puderam ser confirmados automaticamente.</p>
+              <p className="mt-1">Revise: {emp.avisos.join(', ')}.</p>
+            </div>}
+            {divergente && <div className="rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-900">
+              <p className="font-bold">ATENÇÃO — o processo da Nota não corresponde ao processo atual.</p>
+              <p className="mt-1">Processo atual: <strong>{processo?.sei ?? 'não informado'}</strong><br />Processo identificado: <strong>{emp.form.numero_processo || 'não identificado'}</strong></p>
+            </div>}
+            <FormularioCompra
+              form={emp.form}
+              aoMudar={(form) => atualizarFormularioEmpenho(emp.uid, form)}
+              setores={setores}
+              erros={emp.erros}
+              processoBloqueado
+            />
+          </>;
+        })() : (
+          <div className="space-y-3">
+            {empenhos.map((emp, idx) => {
+              const expandido = abertos.has(emp.uid);
+              const divergente = empenhoDivergente(emp);
+              const qtdErros = Object.keys(emp.erros).length;
+              const subtotal = totalFormulario(emp.form);
+
+              return (
+                <div
+                  key={emp.uid}
+                  className={`overflow-hidden rounded-xl border bg-white ${
+                    divergente || qtdErros > 0
+                      ? 'border-red-300'
+                      : emp.avisos.length > 0
+                        ? 'border-amber-300'
+                        : 'border-slate-200'
+                  }`}
+                >
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => alternarAberto(emp.uid)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        alternarAberto(emp.uid);
+                      }
+                    }}
+                    className="flex cursor-pointer flex-wrap items-center justify-between gap-3 bg-slate-50 px-4 py-3 hover:bg-slate-100"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      {expandido
+                        ? <ChevronDown className="size-4 shrink-0 text-slate-500" />
+                        : <ChevronRight className="size-4 shrink-0 text-slate-500" />}
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-slate-900">
+                            Empenho {idx + 1}: {emp.form.numero_empenho || 'Não identificado'}
+                          </span>
+                          {(divergente || qtdErros > 0) && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-700">
+                              <AlertTriangle className="size-3" /> Revisar
+                            </span>
+                          )}
+                          {!divergente && qtdErros === 0 && emp.avisos.length > 0 && (
+                            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
+                              Conferir avisos
+                            </span>
+                          )}
+                        </div>
+                        <p className="truncate text-xs text-slate-600">
+                          {emp.form.fornecedor_nome || 'Fornecedor não identificado'}
+                          {' · '}
+                          {emp.form.itens.length} {emp.form.itens.length === 1 ? 'item' : 'itens'}
+                          {emp.nota_nome ? ` · ${emp.nota_nome}` : ' · Manual'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                      <span className="font-bold tabular-nums text-slate-900">{moeda(subtotal)}</span>
+                      {empenhos.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            removerEmpenho(emp.uid);
+                          }}
+                          className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                          aria-label={`Remover empenho ${idx + 1}`}
+                        >
+                          <Trash2 className="size-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {expandido && (
+                    <div className="space-y-4 border-t border-slate-200 p-4">
+                      {emp.avisos.length > 0 && (
+                        <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                          <p className="font-bold">Alguns dados não puderam ser confirmados automaticamente.</p>
+                          <p className="mt-1">Revise: {emp.avisos.join(', ')}.</p>
+                        </div>
+                      )}
+                      {divergente && (
+                        <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900">
+                          <p className="font-bold">ATENÇÃO — o processo desta Nota não corresponde ao processo atual.</p>
+                          <p className="mt-1">
+                            Processo atual: <strong>{processo?.sei ?? 'não informado'}</strong>
+                            <br />
+                            Processo identificado: <strong>{emp.form.numero_processo || 'não identificado'}</strong>
+                          </p>
+                        </div>
+                      )}
+                      <FormularioCompra
+                        form={emp.form}
+                        aoMudar={(form) => atualizarFormularioEmpenho(emp.uid, form)}
+                        setores={setores}
+                        erros={emp.erros}
+                        processoBloqueado
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-900 px-5 py-4 text-white">
+              <div>
+                <p className="text-sm font-semibold">
+                  Valor total consolidado ({empenhos.length} empenhos)
+                </p>
+                {fornecedoresUnicos > 1 && (
+                  <p className="text-xs text-slate-300">
+                    Soma de todos os empenhos dos {fornecedoresUnicos} fornecedores vinculados a este processo.
+                  </p>
+                )}
+              </div>
+              <strong className="text-xl tabular-nums">{moeda(totalGeral)}</strong>
+            </div>
+          </div>
+        )}
+      </div>)}
     </div>
   </Modal>;
 }
